@@ -28,7 +28,7 @@ logging.basicConfig(
 
 BOT_TOKEN = os.environ.get(
     "BOT_TOKEN",
-    "9239097787:AAHCsD47no7zlw_Av3W_GVagZSYbQDV6JsU",
+    "9171280315:AAGTviF5wg7ubf-twqt1C61p9YG7M6pslzw",
 )
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "@virtualvpnkey")
 ADMIN_USER_ID = int(os.environ.get("ADMIN_USER_ID", "8753276677"))
