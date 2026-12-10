@@ -28,11 +28,19 @@ logging.basicConfig(
 
 BOT_TOKEN = os.environ.get(
     "BOT_TOKEN",
-    "9171280315:AAGTviF5wg7ubf-twqt1C61p9YG7M6pslzw",
+    "9239097787:AAHCsD47no7zlw_Av3W_GVagZSYbQDV6JsU",
 )
 CHANNEL_ID = os.environ.get("CHANNEL_ID", "@virtualvpnkey")
 ADMIN_USER_ID = int(os.environ.get("ADMIN_USER_ID", "8753276677"))
-SUB_URL = "https://shadowmere.xyz/api/b64sub/"
+
+PRIMARY_SUB_URL = os.environ.get("SUB_URL", "https://shadowmere.xyz/api/b64sub/").strip()
+EXTRA_SUB_URLS = [
+    u.strip()
+    for u in os.environ.get("EXTRA_SUB_URLS", "").split(",")
+    if u.strip()
+]
+SUB_URLS = list(dict.fromkeys([PRIMARY_SUB_URL] + EXTRA_SUB_URLS))
+
 STATE_FILE = os.environ.get("STATE_FILE", "bot_state.json")
 TZ = ZoneInfo("Asia/Yangon")
 
@@ -244,22 +252,86 @@ def get_period_code(now_mmt: datetime) -> tuple[str, str]:
     return "evening", "ညပိုင်း • Ping အကောင်းဆုံး"
 
 
-def fetch_ss_keys(url: str) -> list[str]:
-    resp = requests.get(url, timeout=25)
-    resp.raise_for_status()
+def _extract_ss_from_payload(raw_text: str) -> list[str]:
+    text = raw_text.strip()
+    if not text:
+        return []
 
-    raw_b64 = resp.text.strip()
-    padded = raw_b64 + "=" * ((4 - len(raw_b64) % 4) % 4)
-    decoded = base64.b64decode(padded).decode("utf-8", errors="replace")
+    candidate_texts = [text]
+    compact = "".join(text.split())
+    padded = compact + "=" * ((4 - len(compact) % 4) % 4)
+    for decoder in (base64.urlsafe_b64decode, base64.b64decode):
+        try:
+            decoded = decoder(padded.encode("utf-8")).decode("utf-8", errors="ignore")
+            if decoded:
+                candidate_texts.append(decoded)
+        except Exception:
+            continue
 
-    keys = []
-    seen = set()
-    for line in decoded.splitlines():
-        item = line.strip()
-        if item.startswith("ss://") and item not in seen:
-            seen.add(item)
-            keys.append(item)
+    keys: list[str] = []
+    seen: set[str] = set()
+    for blob in candidate_texts:
+        for line in blob.splitlines():
+            item = line.strip()
+            if item.startswith("ss://") and item not in seen:
+                seen.add(item)
+                keys.append(item)
     return keys
+
+
+def fetch_ss_keys(urls: list[str] | str = SUB_URLS) -> list[str]:
+    url_list = [urls] if isinstance(urls, str) else list(urls)
+    header_profiles = [
+        {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/124.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/plain,text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Cache-Control": "no-cache",
+        },
+        {
+            "User-Agent": (
+                "Mozilla/5.0 (Linux; Android 14; SM-S918B) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/124.0.0.0 Mobile Safari/537.36"
+            ),
+            "Accept": "*/*",
+            "Accept-Language": "en-US,en;q=0.9,my;q=0.8",
+        },
+    ]
+
+    errors: list[str] = []
+    session = requests.Session()
+    session.trust_env = False
+
+    try:
+        for u in url_list:
+            for hdrs in header_profiles:
+                try:
+                    resp = session.get(u, headers=hdrs, timeout=25)
+                    resp.raise_for_status()
+                    keys = _extract_ss_from_payload(resp.text)
+                    if keys:
+                        return keys
+                    errors.append(f"{u}: ss:// key မပါဝင်ပါ")
+                    break
+                except requests.HTTPError as e:
+                    status = e.response.status_code if e.response is not None else "?"
+                    errors.append(f"{u}: HTTP {status}")
+                    if status == 403:
+                        continue
+                    break
+                except Exception as e:
+                    errors.append(f"{u}: {e}")
+                    break
+    finally:
+        session.close()
+
+    summary = " | ".join(errors[-3:]) if errors else "Subscription ကို ဆွဲယူ၍ မရပါ"
+    raise RuntimeError(f"Subscription fetch failed ({summary})")
 
 
 def filter_unseen(keys: list[str]) -> list[str]:
@@ -498,7 +570,7 @@ async def execute_channel_post(bot: Bot, mode: str = "auto", ignore_cooldown: bo
         return False, f"ခဏစောင့်ပါ ({wait_s} စက္ကန့် ကျန်သေးသည်)"
 
     now_mmt = datetime.now(TZ)
-    keys = fetch_ss_keys(SUB_URL)
+    keys = fetch_ss_keys(SUB_URLS)
     picked = pick_two_keys_by_mode(keys, mode, now_mmt)
 
     if not picked:
@@ -597,7 +669,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         elif data.startswith("act:preview:"):
             mode = data.split(":", 2)[2]
             now_mmt = datetime.now(TZ)
-            keys = fetch_ss_keys(SUB_URL)
+            keys = fetch_ss_keys(SUB_URLS)
             picked = pick_two_keys_by_mode(keys, mode, now_mmt)
             if not picked:
                 preview_box = "⚠️ Key မတွေ့ရှိပါ။"
@@ -614,7 +686,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             )
 
         elif data == "act:stats":
-            keys = fetch_ss_keys(SUB_URL)
+            keys = fetch_ss_keys(SUB_URLS)
             ping_map = ping_keys_map(keys)
             alive_vals = [v for v in ping_map.values() if v is not None]
             best_ms = f"{min(alive_vals):.0f}ms" if alive_vals else "—"
@@ -719,7 +791,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             )
 
         elif data == "act:export_live":
-            keys = fetch_ss_keys(SUB_URL)
+            keys = fetch_ss_keys(SUB_URLS)
             ping_map = ping_keys_map(keys)
             live_keys = [k for k in keys if ping_map.get(k) is not None]
             live_keys.sort(key=lambda k: ping_map.get(k) or 999999)
