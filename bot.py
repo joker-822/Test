@@ -145,7 +145,7 @@ def probe_key_latency(host: str, port: int, multi: bool) -> float | None:
     return round((first + second) / 2.0, 1)
 
 
-def ping_keys_map(keys: list[str], max_workers: int = 20) -> dict[str, float | None]:
+def ping_keys_map(keys: list[str], max_workers: int = 16) -> dict[str, float | None]:
     results: dict[str, float | None] = {}
     targets: list[tuple[str, str, int]] = []
     multi = bool(STATE.get("multi_ping", True))
@@ -158,4 +158,19 @@ def ping_keys_map(keys: list[str], max_workers: int = 20) -> dict[str, float | N
             results[k] = None
 
     if not targets:
-        
+        return results
+
+    workers = max(1, min(max_workers, len(targets)))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        future_map = {
+            executor.submit(probe_key_latency, host, port, multi): k
+            for k, host, port in targets
+        }
+        for future in as_completed(future_map):
+            k = future_map[future]
+            try:
+                results[k] = future.result()
+            except Exception:
+                results[k] = None
+
+    return results
