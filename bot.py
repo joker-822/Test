@@ -25,12 +25,14 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s",
 )
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 BOT_TOKEN = os.environ.get(
     "BOT_TOKEN",
-    "9239097787:AAHCsD47no7zlw_Av3W_GVagZSYbQDV6JsU",
-)
-CHANNEL_ID = os.environ.get("CHANNEL_ID", "@virtualvpnkey")
+    "9171280315:AAGTviF5wg7ubf-twqt1C61p9YG7M6pslzw",
+).strip()
+CHANNEL_ID = os.environ.get("CHANNEL_ID", "@virtualvpnkey").strip()
 ADMIN_USER_ID = int(os.environ.get("ADMIN_USER_ID", "8753276677"))
 
 PRIMARY_SUB_URL = os.environ.get("SUB_URL", "https://shadowmere.xyz/api/b64sub/").strip()
@@ -53,7 +55,12 @@ BACKUP_KEYWORDS = (
     "netherlands", "nl", "🇳🇱",
     "germany", "de", "🇩🇪",
 )
-AEAD_CIPHERS = ("aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305")
+AEAD_CIPHERS = (
+    "aes-128-gcm",
+    "aes-256-gcm",
+    "chacha20-ietf-poly1305",
+    "xchacha20-ietf-poly1305",
+)
 
 DEFAULT_STATE = {
     "interval_seconds": int(os.environ.get("INTERVAL_SECONDS", "21600")),
@@ -99,7 +106,7 @@ def save_state(state: dict) -> None:
 
 
 STATE = load_state()
-NEXT_RUN_TS = time.time() + STATE["interval_seconds"]
+NEXT_RUN_TS = time.time() + int(STATE.get("interval_seconds", 21600))
 
 
 def key_hash(key: str) -> str:
@@ -207,20 +214,6 @@ def is_aead_cipher(key: str) -> bool:
     return any(c in haystack for c in AEAD_CIPHERS)
 
 
-def detect_region_tag(key: str) -> str:
-    if match_keywords(key, MORNING_KEYWORDS):
-        return "Singapore"
-    if match_keywords(key, AFTERNOON_KEYWORDS):
-        return "Japan"
-    if match_keywords(key, ("us", "united states", "🇺🇸")):
-        return "US"
-    if match_keywords(key, ("taiwan", "tw", "🇹🇼")):
-        return "Taiwan"
-    if match_keywords(key, ("hong kong", "hk", "🇭🇰")):
-        return "Hong Kong"
-    return "Fast Route"
-
-
 def match_keywords(key: str, keywords: tuple[str, ...]) -> bool:
     haystack = decode_ss_full_text(key)
     short_codes = {"sg", "jp", "us", "tw", "hk", "nl", "de"}
@@ -241,6 +234,20 @@ def match_keywords(key: str, keywords: tuple[str, ...]) -> bool:
             if kw in haystack:
                 return True
     return False
+
+
+def detect_region_tag(key: str) -> str:
+    if match_keywords(key, MORNING_KEYWORDS):
+        return "Singapore"
+    if match_keywords(key, AFTERNOON_KEYWORDS):
+        return "Japan"
+    if match_keywords(key, ("us", "united states", "🇺🇸")):
+        return "US"
+    if match_keywords(key, ("taiwan", "tw", "🇹🇼")):
+        return "Taiwan"
+    if match_keywords(key, ("hong kong", "hk", "🇭🇰")):
+        return "Hong Kong"
+    return "Fast Route"
 
 
 def get_period_code(now_mmt: datetime) -> tuple[str, str]:
@@ -316,7 +323,7 @@ def fetch_ss_keys(urls: list[str] | str = SUB_URLS) -> list[str]:
                     keys = _extract_ss_from_payload(resp.text)
                     if keys:
                         return keys
-                    errors.append(f"{u}: ss:// key မပါဝင်ပါ")
+                    errors.append(f"{u}: ss:// key မတွေ့ပါ")
                     break
                 except requests.HTTPError as e:
                     status = e.response.status_code if e.response is not None else "?"
@@ -330,7 +337,7 @@ def fetch_ss_keys(urls: list[str] | str = SUB_URLS) -> list[str]:
     finally:
         session.close()
 
-    summary = " | ".join(errors[-3:]) if errors else "Subscription ကို ဆွဲယူ၍ မရပါ"
+    summary = " | ".join(errors[-3:]) if errors else "Subscription ဆွဲယူ၍ မရပါ"
     raise RuntimeError(f"Subscription fetch failed ({summary})")
 
 
@@ -826,16 +833,25 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
 
 
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    err = context.error
+    if "Conflict" in str(err):
+        logging.warning("409 Conflict: Another bot instance is polling with this token.")
+        return
+    logging.error("Unhandled bot error: %s", err)
+
+
 def main() -> None:
     app = ApplicationBuilder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("menu", start_cmd))
     app.add_handler(CommandHandler("now", now_cmd))
     app.add_handler(CallbackQueryHandler(button_handler))
+    app.add_error_handler(error_handler)
 
     sync_schedule_jobs(app)
     logging.info("Burmese Panel 2-Key SS Bot started -> channel=%s", CHANNEL_ID)
-    app.run_polling()
+    app.run_polling(drop_pending_updates=True)
 
 
 if __name__ == "__main__":
